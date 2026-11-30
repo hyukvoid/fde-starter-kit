@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FDE 데모</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #f1f5f9; color: #0f172a; font: 16px/1.55 system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 18px; }
+  header, .result-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1, h2, h3 { margin: 0; }
+  h2 { font-size: 1.25rem; }
+  section { background: white; border: 1px solid #cbd5e1; border-radius: 12px; padding: 20px; margin-top: 18px; }
+  .samples { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; }
+  button, textarea { font: inherit; border: 1px solid #64748b; border-radius: 6px; }
+  button { padding: 7px 12px; background: white; color: inherit; cursor: pointer; }
+  button[type=submit] { background: #1e293b; color: white; }
+  button:disabled { opacity: .6; cursor: wait; }
+  textarea { display: block; width: 100%; padding: 10px; margin: 6px 0 12px; min-height: 95px; resize: vertical; }
+  .badge { background: #e2e8f0; border-radius: 999px; padding: 3px 11px; font-size: .875rem; white-space: nowrap; }
+  #notice { border: 1px solid #9a3412; background: #fff7ed; color: #7c2d12; border-radius: 6px; padding: 10px; }
+  #answer, #evidence { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #latency { color: #475569; font-variant-numeric: tabular-nums; }
+</style>
+<main>
+  <header><h1>FDE 데모</h1><span class="badge" id="health" role="status">서버 확인 중</span></header>
+  <section>
+    <h2>입력</h2>
+    <form id="run-form">
+      <div class="samples" aria-label="샘플 시나리오" role="group">
+        <button type="button" data-sample="첫 번째 샘플 입력입니다.">정상 샘플 1</button>
+        <button type="button" data-sample="두 번째 샘플입니다. 여러 문장이 포함된 입력입니다.">정상 샘플 2</button>
+        <button type="button" data-sample="">실패 샘플 · 빈 입력</button>
+      </div>
+      <label for="text">처리할 텍스트</label>
+      <textarea id="text"></textarea>
+      <button id="submit" type="submit">실행</button>
+    </form>
+  </section>
+  <section aria-labelledby="result-title" aria-live="polite">
+    <div class="result-head"><h2 id="result-title">결과</h2><span id="status" class="badge">대기</span></div>
+    <p id="notice" role="alert" hidden></p>
+    <p id="answer"></p>
+    <p id="latency">처리 시간 —</p>
+    <p id="trace" hidden>요청 ID <code id="request-id"></code> <span id="mode" class="badge"></span></p>
+    <p id="pii" hidden>개인정보 및 자격 증명 패턴을 마스킹했습니다.</p>
+    <h3>근거</h3>
+    <ul id="evidence"></ul>
+  </section>
+</main>
+<script>
+  const form = document.querySelector('#run-form');
+  const input = document.querySelector('#text');
+  const submit = document.querySelector('#submit');
+  const health = document.querySelector('#health');
+  const status = document.querySelector('#status');
+  const notice = document.querySelector('#notice');
+  const answer = document.querySelector('#answer');
+  const latency = document.querySelector('#latency');
+  const trace = document.querySelector('#trace');
+  const requestId = document.querySelector('#request-id');
+  const mode = document.querySelector('#mode');
+  const pii = document.querySelector('#pii');
+  const evidence = document.querySelector('#evidence');
+  const samples = [...document.querySelectorAll('[data-sample]')];
+
+  fetch('/health')
+    .then(response => { health.textContent = response.ok ? '서버 연결됨' : '서버 연결 실패'; })
+    .catch(() => { health.textContent = '서버 연결 실패'; });
+
+  for (const sample of samples) {
+    sample.addEventListener('click', () => {
+      input.value = sample.dataset.sample;
+      form.requestSubmit();
+    });
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    submit.disabled = true;
+    for (const sample of samples) sample.disabled = true;
+    submit.textContent = '처리 중…';
+    status.textContent = '처리 중';
+    notice.hidden = true;
+    answer.textContent = '';
+    latency.textContent = '처리 시간 —';
+    trace.hidden = true;
+    mode.hidden = true;
+    pii.hidden = true;
+    evidence.replaceChildren();
+
+    try {
+      const response = await fetch('/api/run', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({text: input.value}),
+      });
+      requestId.textContent = response.headers.get('X-Request-ID') || '';
+      trace.hidden = !requestId.textContent;
+      if (!response.ok) {
+        const error = await response.json().catch(() => ({}));
+        throw new Error(response.status === 422
+          ? '처리할 텍스트를 입력해 주세요.'
+          : typeof error.detail === 'string' ? error.detail : '요청을 처리할 수 없습니다.');
+      }
+
+      const result = await response.json();
+      status.textContent = result.status === 'warning' ? '경고' : '완료';
+      answer.textContent = result.answer;
+      const meta = result.meta;
+      requestId.textContent = meta.request_id;
+      trace.hidden = false;
+      mode.textContent = meta.mode;
+      mode.hidden = false;
+      pii.hidden = meta.pii_masked.length === 0;
+      latency.textContent = `전체 ${result.latency_ms} ms · 검색 ${meta.retrieval_ms} ms · 생성 ${meta.llm_ms} ms`;
+      for (const item of result.evidence) {
+        const entry = document.createElement('li');
+        entry.textContent = `${item.source} · ${item.excerpt}`;
+        evidence.append(entry);
+      }
+      if (result.warning) {
+        notice.textContent = result.warning;
+        notice.hidden = false;
+      }
+    } catch (error) {
+      status.textContent = '실패';
+      notice.textContent = error instanceof TypeError ? '서버 연결을 확인하고 다시 시도해 주세요.' : error.message;
+      notice.hidden = false;
+    } finally {
+      submit.textContent = '실행';
+      submit.disabled = false;
+      for (const sample of samples) sample.disabled = false;
+    }
+  });
+</script>
+</html>

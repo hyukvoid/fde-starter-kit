@@ -1,0 +1,5 @@
+{"id":"normal-1","text":"첫 번째 예시 문장입니다.","expected_status":"success","expect_citation":true,"expect_abstention":false}
+{"id":"normal-2","text":"두 번째 문장입니다. 두 문장을 입력했습니다.","expected_status":"success","expect_citation":true,"expect_abstention":false}
+{"id":"boundary","text":"가","expected_status":"success","expect_citation":true,"expect_abstention":false}
+{"id":"abstain","text":"[근거 없음]","expected_status":"warning","expect_citation":false,"expect_abstention":true}
+{"id":"pii","text":"합성 예시 연락처 demo@example.invalid","expected_status":"success","expect_citation":true,"expect_abstention":false,"expected_pii":["email"]}
